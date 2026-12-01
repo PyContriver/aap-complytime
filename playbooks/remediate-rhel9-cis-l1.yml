@@ -1,0 +1,16 @@
+---
+# Apply CIS Level 1 Server remediation for RHEL 9.
+#
+# This is a second job from the ComplyTime scan. It does not run complyctl.
+# Launch it with the short rule ids as --tags, for example accounts_tmout.
+# A rule omitted from --tags does not run. Values travel as extra vars,
+# for example var_accounts_tmout=900. Limit the inventory to the hosts
+# that should change.
+#
+# Ansible reads this ComplianceAsCode playbook on the execution node and
+# runs its tasks on the inventory hosts. scap-security-guide on the
+# execution node provides the file. The image build sets
+# max_fail_percentage: 100 on it so one failed rule does not stop the rest.
+
+- name: Apply CIS Level 1 remediation
+  ansible.builtin.import_playbook: /usr/share/scap-security-guide/ansible/rhel9-playbook-cis_server_l1.yml

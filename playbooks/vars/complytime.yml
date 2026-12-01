@@ -1,0 +1,39 @@
+---
+# Pinned releases. Checksums are the sha256 values published with those releases.
+complyctl_version: "1.2.0"
+complytime_providers_version: "0.3.0"
+oras_version: "1.4.0"
+
+complytime_prefix: /usr/local
+complytime_cache_dir: /var/cache/complytime
+complytime_home: /root
+complytime_workspace_root: /var/tmp/complytime
+complytime_datastream: /usr/share/xml/scap/ssg/content/ssg-rhel9-ds.xml
+complytime_fetch_dir: /tmp/compliance-results
+complytime_scan_timeout: 30m
+
+# Short SCAP Security Guide profile names. complyctl rejects the long
+# xccdf_org.ssgproject.content_profile_* form by prefixing it again.
+complytime_policies:
+  rhel9-stig:
+    oscap_profile: stig
+  rhel9-cis-l1:
+    oscap_profile: cis_server_l1
+  rhel9-cis-l2:
+    oscap_profile: cis
+
+complytime_downloads:
+  x86_64:
+    complyctl_asset: "complyctl_{{ complyctl_version }}_linux_x86_64.tar.gz"
+    complyctl_checksum: "sha256:e276d73cd4b879e4325b499f5ca46c655d3727aaa9dd0c4e1acef044a08a7d38"
+    provider_asset: "complyctl-provider-openscap_linux_x86_64.tar.gz"
+    provider_checksum: "sha256:f3ffbcbe9ecbe952319bbb996d364202c471f52647783848ce76eacd65285552"
+    oras_asset: "oras_{{ oras_version }}_linux_amd64.tar.gz"
+    oras_checksum: "sha256:d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1"
+  aarch64:
+    complyctl_asset: "complyctl_{{ complyctl_version }}_linux_arm64.tar.gz"
+    complyctl_checksum: "sha256:038c9139624f75c3707fe478ae302659b37368f402cd9111155a6c27db3af5f0"
+    provider_asset: "complyctl-provider-openscap_linux_arm64.tar.gz"
+    provider_checksum: "sha256:f31c391e40bd810f43c84268399ec1265c476856d551e8e7e5bba13b96c8f5d5"
+    oras_asset: "oras_{{ oras_version }}_linux_arm64.tar.gz"
+    oras_checksum: "sha256:0791fc200831563e498638d30e8ee8aac20ad1da2610760120fe3f770e12a8a4"

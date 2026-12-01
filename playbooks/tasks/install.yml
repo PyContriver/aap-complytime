@@ -1,0 +1,107 @@
+---
+- name: Require a RHEL 9 host
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == "RedHat"
+      - ansible_distribution_major_version == "9"
+    fail_msg: >-
+      ComplyTime scans this host with the RHEL 9 SCAP datastream.
+      {{ inventory_hostname }} is {{ ansible_distribution | default(ansible_os_family) }}
+      {{ ansible_distribution_version | default('') }}.
+
+- name: Check whether OpenSCAP is already installed
+  ansible.builtin.command: rpm -q openscap-scanner
+  register: _openscap_rpm
+  changed_when: false
+  failed_when: false
+
+- name: Check whether SCAP Security Guide is already installed
+  ansible.builtin.command: rpm -q scap-security-guide
+  register: _ssg_rpm
+  changed_when: false
+  failed_when: false
+
+- name: Install OpenSCAP
+  ansible.builtin.dnf:
+    name: openscap-scanner
+    state: present
+  when: _openscap_rpm.rc != 0
+
+- name: Install SCAP Security Guide
+  ansible.builtin.dnf:
+    name: scap-security-guide
+    state: present
+  when: _ssg_rpm.rc != 0
+
+- name: Remember packages this run added
+  ansible.builtin.set_fact:
+    _complytime_installed_openscap: "{{ _openscap_rpm.rc != 0 }}"
+    _complytime_installed_ssg: "{{ _ssg_rpm.rc != 0 }}"
+
+- name: Require a supported CPU architecture
+  ansible.builtin.assert:
+    that: ansible_architecture in complytime_downloads
+    fail_msg: "No ComplyTime build is pinned for {{ ansible_architecture }}."
+
+- name: Select the release tarballs for this architecture
+  ansible.builtin.set_fact:
+    _complytime_arch: "{{ complytime_downloads[ansible_architecture] }}"
+
+- name: Create the download cache and the provider directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ complytime_cache_dir }}"
+    - "{{ complytime_home }}/.local/share/complytime/providers"
+
+- name: Download complyctl, the OpenSCAP provider, and oras
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "{{ complytime_cache_dir }}/{{ item.asset }}"
+    checksum: "{{ item.checksum }}"
+    mode: "0644"
+  loop:
+    - asset: "{{ _complytime_arch.complyctl_asset }}"
+      checksum: "{{ _complytime_arch.complyctl_checksum }}"
+      url: "https://github.com/complytime/complyctl/releases/download/v{{ complyctl_version }}/{{ _complytime_arch.complyctl_asset }}"
+    - asset: "{{ _complytime_arch.provider_asset }}"
+      checksum: "{{ _complytime_arch.provider_checksum }}"
+      url: "https://github.com/complytime/complytime-providers/releases/download/v{{ complytime_providers_version }}/{{ _complytime_arch.provider_asset }}"
+    - asset: "{{ _complytime_arch.oras_asset }}"
+      checksum: "{{ _complytime_arch.oras_checksum }}"
+      url: "https://github.com/oras-project/oras/releases/download/v{{ oras_version }}/{{ _complytime_arch.oras_asset }}"
+
+- name: Install complyctl and oras
+  ansible.builtin.unarchive:
+    src: "{{ complytime_cache_dir }}/{{ item.asset }}"
+    dest: "{{ complytime_prefix }}/bin"
+    remote_src: true
+    include: "{{ item.include }}"
+    mode: "0755"
+  loop:
+    - asset: "{{ _complytime_arch.complyctl_asset }}"
+      include:
+        - complyctl
+    - asset: "{{ _complytime_arch.oras_asset }}"
+      include:
+        - oras
+
+- name: Install the OpenSCAP provider
+  ansible.builtin.unarchive:
+    src: "{{ complytime_cache_dir }}/{{ _complytime_arch.provider_asset }}"
+    dest: "{{ complytime_home }}/.local/share/complytime/providers"
+    remote_src: true
+    include:
+      - complyctl-provider-openscap
+    mode: "0755"
+
+- name: Confirm the ComplyTime commands are on PATH
+  ansible.builtin.command: "{{ item }} version"
+  changed_when: false
+  loop:
+    - "{{ complytime_prefix }}/bin/complyctl"
+    - "{{ complytime_prefix }}/bin/oras"

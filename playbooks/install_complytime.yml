@@ -1,0 +1,14 @@
+---
+# Installs complyctl, complyctl-provider-openscap, oras, openscap-scanner,
+# and scap-security-guide. oscap needs root, so the provider is installed
+# for root and the scan playbook runs as root.
+
+- name: Install ComplyTime
+  hosts: "{{ target_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars/complytime.yml
+  tasks:
+    - name: Install ComplyTime and OpenSCAP
+      ansible.builtin.import_tasks: tasks/install.yml

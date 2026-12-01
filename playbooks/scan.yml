@@ -1,0 +1,169 @@
+---
+- name: Install ComplyTime
+  ansible.builtin.import_playbook: install_complytime.yml
+
+- name: Scan a RHEL 9 host with a Gemara policy
+  hosts: "{{ target_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars/complytime.yml
+  vars:
+    complytime_policy: "{{ policy_id | default('rhel9-stig') }}"
+    complytime_workspace: "{{ complytime_workspace_root }}/{{ inventory_hostname }}"
+    complytime_env:
+      HOME: "{{ complytime_home }}"
+      XDG_CACHE_HOME: "{{ complytime_home }}/.cache"
+      XDG_DATA_HOME: "{{ complytime_home }}/.local/share"
+      PATH: "{{ complytime_prefix }}/bin:{{ ansible_env.PATH | default('/usr/bin') }}"
+  tasks:
+    - name: Require a known Gemara policy
+      ansible.builtin.assert:
+        that: complytime_policy in complytime_policies
+        fail_msg: >-
+          policy_id must be one of {{ complytime_policies.keys() | list | join(', ') }}.
+          Received {{ complytime_policy }}.
+
+    - name: Use the short SCAP profile name
+      ansible.builtin.set_fact:
+        complytime_oscap_profile: "{{ (oscap_profile | default(complytime_policies[complytime_policy].oscap_profile)) | regex_replace('^xccdf_org\\.ssgproject\\.content_profile_', '') }}"
+
+    - name: Require the RHEL 9 datastream on the host
+      ansible.builtin.stat:
+        path: "{{ complytime_datastream }}"
+      register: _datastream
+
+    - name: Fail when the datastream is missing
+      ansible.builtin.fail:
+        msg: >-
+          {{ complytime_datastream }} is not on {{ inventory_hostname }}.
+          scap-security-guide provides it. Set complytime_datastream to override the path.
+      when: not _datastream.stat.exists
+
+    - name: Clear the previous workspace
+      ansible.builtin.file:
+        path: "{{ complytime_workspace }}"
+        state: absent
+
+    - name: Create the workspace directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ complytime_workspace }}/policy"
+        - "{{ complytime_workspace }}/.complytime"
+
+    - name: Copy the Gemara policy and catalog
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../policies/{{ complytime_policy }}/"
+        dest: "{{ complytime_workspace }}/policy/"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Copy the empty OCI config
+      ansible.builtin.copy:
+        src: oci-empty-config.json
+        dest: "{{ complytime_workspace }}/oci-empty-config.json"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Pack the policy and catalog into a local OCI layout
+      ansible.builtin.command:
+        argv:
+          - "{{ complytime_prefix }}/bin/oras"
+          - push
+          - --image-spec
+          - v1.0
+          - --config
+          - "{{ complytime_workspace }}/oci-empty-config.json:application/vnd.oci.empty.v1+json"
+          - --oci-layout
+          - "{{ complytime_workspace }}/oci-layout:local"
+          - "{{ complytime_workspace }}/policy/policy.yaml:application/vnd.gemara.policy.v1+yaml"
+          - "{{ complytime_workspace }}/policy/catalog.yaml:application/vnd.gemara.catalog.v1+yaml"
+      environment: "{{ complytime_env }}"
+
+    - name: Read the OCI index
+      ansible.builtin.slurp:
+        src: "{{ complytime_workspace }}/oci-layout/index.json"
+      register: _oci_index
+
+    - name: Pin the policy URL to the manifest digest
+      ansible.builtin.set_fact:
+        complytime_policy_digest: "{{ (_oci_index.content | b64decode | from_json).manifests[0].digest }}"
+
+    - name: Write the complyctl workspace config
+      ansible.builtin.template:
+        src: complytime.yaml.j2
+        dest: "{{ complytime_workspace }}/.complytime/complytime.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Load the policy from the local OCI layout
+      ansible.builtin.command:
+        argv:
+          - "{{ complytime_prefix }}/bin/complyctl"
+          - get
+          - --workspace
+          - "{{ complytime_workspace }}"
+          - --from-oci-layout
+          - "{{ complytime_workspace }}/oci-layout"
+          - --skip-verify
+      environment: "{{ complytime_env }}"
+      changed_when: true
+
+    - name: Scan the host
+      ansible.builtin.command:
+        argv:
+          - "{{ complytime_prefix }}/bin/complyctl"
+          - scan
+          - --workspace
+          - "{{ complytime_workspace }}"
+          - --policy-id
+          - "{{ complytime_policy }}"
+          - --log-format
+          - json
+          - --timeout
+          - "{{ complytime_scan_timeout }}"
+      environment: "{{ complytime_env }}"
+      changed_when: true
+
+    - name: Find the evaluation log
+      ansible.builtin.find:
+        paths: "{{ complytime_workspace }}/.complytime/scan"
+        patterns: "evaluation-log-*.json"
+      register: _evaluation_logs
+
+    - name: Fail when complyctl wrote no evaluation log
+      ansible.builtin.fail:
+        msg: "No evaluation-log JSON was written under {{ complytime_workspace }}/.complytime/scan."
+      when: _evaluation_logs.matched | int == 0
+
+    - name: Fetch the evaluation log to the execution node
+      ansible.builtin.fetch:
+        src: "{{ item.path }}"
+        dest: "{{ complytime_fetch_dir }}/{{ complytime_policy }}-{{ inventory_hostname }}-{{ item.path | basename }}"
+        flat: true
+      loop: "{{ _evaluation_logs.files }}"
+
+    - name: Remove the scan workspace from the host
+      ansible.builtin.file:
+        path: "{{ complytime_workspace }}"
+        state: absent
+
+    - name: Remove OpenSCAP when this run installed it
+      ansible.builtin.dnf:
+        name: openscap-scanner
+        state: absent
+      when: _complytime_installed_openscap | default(false) | bool
+
+    - name: Remove SCAP Security Guide when this run installed it
+      ansible.builtin.dnf:
+        name: scap-security-guide
+        state: absent
+      when: _complytime_installed_ssg | default(false) | bool
