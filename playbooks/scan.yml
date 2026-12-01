@@ -74,17 +74,18 @@
 
     - name: Pack the policy and catalog into a local OCI layout
       ansible.builtin.command:
+        chdir: "{{ complytime_workspace }}"
         argv:
           - "{{ complytime_prefix }}/bin/oras"
           - push
           - --image-spec
           - v1.0
           - --config
-          - "{{ complytime_workspace }}/oci-empty-config.json:application/vnd.oci.empty.v1+json"
+          - "oci-empty-config.json:application/vnd.oci.empty.v1+json"
           - --oci-layout
-          - "{{ complytime_workspace }}/oci-layout:local"
-          - "{{ complytime_workspace }}/policy/policy.yaml:application/vnd.gemara.policy.v1+yaml"
-          - "{{ complytime_workspace }}/policy/catalog.yaml:application/vnd.gemara.catalog.v1+yaml"
+          - "oci-layout:local"
+          - "policy/policy.yaml:application/vnd.gemara.policy.v1+yaml"
+          - "policy/catalog.yaml:application/vnd.gemara.catalog.v1+yaml"
       environment: "{{ complytime_env }}"
 
     - name: Read the OCI index
